@@ -1,0 +1,56 @@
+name: Build Docker Image from Compose
+
+on:
+  workflow_dispatch:
+    inputs:
+      compose_content:
+        description: 'Paste your docker-compose.yml content here'
+        required: true
+        type: string
+      image_name:
+        description: 'Name for the output image (optional)'
+        required: false
+        type: string
+        default: 'custom-image'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Write docker-compose.yml
+        run: |
+          cat > docker-compose.yml << 'EOF'
+          ${{ github.event.inputs.compose_content }}
+          EOF
+
+      - name: Build image from compose
+        run: |
+          docker compose build
+          
+      - name: Export image as tar file
+        run: |
+          # Get the service name from the compose file
+          SERVICE_NAME=$(docker compose config --services | head -n 1)
+          
+          # Save the image as a tar file
+          docker save "$SERVICE_NAME:latest" -o "${SERVICE_NAME}.tar"
+          echo "IMAGE_TAR=${SERVICE_NAME}.tar" >> $GITHUB_ENV
+
+      - name: Upload image as artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: ${{ env.IMAGE_TAR }}
+          retention-days: 7
+
+      - name: Optional - Push to GitHub Container Registry
+        if: false  # Set to true to enable registry push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          SERVICE_NAME=$(docker compose config --services | head -n 1)
+          docker tag "$SERVICE_NAME:latest" "ghcr.io/${{ github.repository_owner }}/${SERVICE_NAME}:latest"
+          docker push "ghcr.io/${{ github.repository_owner }}/${SERVICE_NAME}:latest"
